@@ -1165,7 +1165,10 @@ async function geminiModels(key){
   let list = names.filter(ok).sort((a, b) => rank(b) - rank(a));
   // la version « flash » (gratuite, rapide) d'abord, puis pro, puis lite en secours
   list = [...list.filter(n => /-flash(-latest)?$/.test(n)), ...list.filter(n => /-pro/.test(n)), ...list.filter(n => /-lite/.test(n))];
-  if(!list.length) list = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  // noms de modèles nouveaux (ex. gemini-4-hydrogen) : on prend tous les Gemini qui génèrent du texte
+  if(!list.length) list = names.filter(n => /^gemini-/.test(n) && !/image|tts|audio|embed|live|robotics|computer-use|native/.test(n))
+    .sort((a, b) => ver(b) - ver(a) || (/lite|nano|mini/.test(a) - /lite|nano|mini/.test(b)));
+  if(!list.length) list = ['gemini-flash-latest', 'gemini-2.5-flash'];
   store.set('gmodels', list.slice(0, 5).join(','));
   return list.slice(0, 5);
 }
