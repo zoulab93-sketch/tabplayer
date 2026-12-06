@@ -172,6 +172,7 @@ textarea{width:100%;min-height:240px;margin-top:10px;font-family:var(--mono);fon
       <button class="tg" id="tgScroll">Défilement : progressif</button>
     </div>
     <button class="newbtn" id="libBtn">Toutes les partitions</button>
+    <p class="keyhelp" style="text-align:center;margin:4px 0 0">Version 4</p>
   </div>
   <div class="info" id="info"></div>
   <div class="ctrls">
@@ -1181,20 +1182,30 @@ async function getSample(){
     const body = {contents: [{parts: [{text: prompt}, {inline_data: {mime_type: shrunk.type, data: shrunk.b64}}]}],
                   generationConfig: {temperature: 0, responseMimeType: 'application/json'}};
     let last = null;
-    for(const model of await geminiModels(key)){
+    const queue = (await geminiModels(key)).slice(); let retried = false;
+    while(queue.length){
+      const model = queue.shift();
       if(opts.onModel) opts.onModel(model);
-      const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 120000); // 2 min max par modèle
+      // 2 min max par modèle, mesurées à l'horloge réelle (le minuteur est gelé quand le téléphone se met en veille)
+      const ctl = new AbortController(), start = Date.now(); let wasHidden = document.hidden;
+      const watch = () => { if(document.hidden) wasHidden = true; if(Date.now() - start > 120000) ctl.abort(); };
+      const to = setInterval(watch, 1000); document.addEventListener('visibilitychange', watch);
+      const done = () => { clearInterval(to); document.removeEventListener('visibilitychange', watch); };
       let r;
       try{
         r = await fetch(GAPI + 'models/' + model + ':generateContent', {method: 'POST', signal: ctl.signal, headers: {'Content-Type': 'application/json', 'x-goog-api-key': key}, body: JSON.stringify(body)});
-      }catch(e){ clearTimeout(to); last = {code: ctl.signal.aborted ? 'timeout' : 'network', model}; continue; }
+      }catch(e){
+        done(); last = {code: ctl.signal.aborted ? 'timeout' : 'network', model};
+        if(wasHidden && !retried){ retried = true; queue.unshift(model); } // coupé pendant la veille : on relance une fois
+        continue;
+      }
       if(r.ok){
-        let j; try{ j = await r.json(); }catch(e){ j = {}; } clearTimeout(to);
+        let j; try{ j = await r.json(); }catch(e){ j = {}; } done();
         const text = ((j.candidates || [])[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
         if(text) return {text, model};
         last = {code: 'empty', model}; continue;
       }
-      clearTimeout(to);
+      done();
       const t = await r.text().catch(() => '');
       if((r.status === 400 || r.status === 401 || r.status === 403) && /API key|API_KEY|permission|unauthenticated/i.test(t)) throw {code: 'bad_key'};
       last = {code: r.status === 429 ? 'rate_limited' : 'http_' + r.status, model, detail: t.slice(0, 160)};
@@ -1264,8 +1275,8 @@ $('file').onchange = async e => {
   let base = txt, ok = 0, fail = 0, lastErr = null;
   // plusieurs captures lues en même temps (3 à la fois) pour gagner du temps
   const t0 = Date.now(), N = files.length; let done = 0, stop = false, models = new Set();
-  const tick = () => { if(stop) return; st.className = 'status'; st.innerHTML = '<span class="spin"></span> Gemini lit ' + (N > 1 ? 'tes ' + N + ' captures (' + done + '/' + N + ' finies)' : 'ta tablature') + '… ' + Math.round((Date.now() - t0) / 1000) + ' s' + (models.size ? ' · ' + [...models].join(', ') : ''); };
-  tick(); const tickT = setInterval(tick, 1000);
+  const tick = () => { if(stop) return; st.className = 'status'; st.innerHTML = '<span class="spin"></span> Gemini lit ' + (N > 1 ? 'tes ' + N + ' captures (' + done + '/' + N + ' finies)' : 'ta tablature') + '… ' + Math.round((Date.now() - t0) / 1000) + ' s' + (models.size ? ' · ' + [...models].join(', ') : '') + '<br><small>Garde l’appli ouverte et l’écran allumé pendant la lecture.</small>'; };
+  tick(); const tickT = setInterval(tick, 1000); stayAwake();
   const results = new Array(N);
   let next = 0;
   async function worker(){
@@ -1286,7 +1297,7 @@ $('file').onchange = async e => {
     }
   }
   await Promise.all(Array.from({length: Math.min(3, N)}, worker));
-  clearInterval(tickT);
+  clearInterval(tickT); if(!playing) sleepOK();
   if(stop && stop.code){
     st.className = 'status err';
     st.textContent = stop.code === 'bad_key' ? 'Gemini refuse la clé : vérifie-la dans les réglages (bouton 1.0x).' : 'Quota gratuit de Gemini atteint' + (ok ? ' (' + ok + ' capture(s) déjà ajoutée(s))' : '') + ' : réessaie dans une minute (ou demain si la limite du jour est atteinte).';
