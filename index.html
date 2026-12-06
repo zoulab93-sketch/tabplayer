@@ -42,6 +42,14 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .empty{text-align:center;color:var(--soft);font-size:14px;padding:30px 16px;line-height:1.5}
 .keyhelp{font-size:12px;color:var(--soft);margin:-2px 0 10px}
 .keyhelp a{color:var(--loop)}
+.xfer{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:30;padding:20px 12px;overflow:auto}
+.xfer.open{display:block}
+.xbox{background:#fff;border-radius:14px;padding:14px;max-width:520px;margin:0 auto}
+.xbox h3{margin:0 0 6px;font-size:17px}
+.xbox textarea{width:100%;height:42vh;font-family:var(--mono);font-size:11px;border:1.5px solid var(--line);border-radius:8px;padding:8px;margin:6px 0 10px}
+.btn{background:var(--ink);color:#fff;border-radius:999px;padding:9px 14px;font-weight:700;font-size:13px}
+.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
 .newbtn{display:block;margin:12px auto 2px;font-size:14px;font-weight:700;color:var(--ink);text-decoration:underline;padding:6px}
 #library{display:none;padding:0 14px 30px}
 body.lib #library{display:block}
@@ -140,6 +148,13 @@ textarea{width:100%;min-height:240px;margin-top:10px;font-family:var(--mono);fon
 <main class="scroller" id="scroller">
 <div class="page"><h2 id="songTitle" contenteditable="true" spellcheck="false" data-ph="Titre de la chanson"></h2><p class="sub" id="songSub"></p><div id="grid"></div></div>
 </main>
+<div id="xfer" class="xfer"><div class="xbox">
+  <h3>Transférer une partition</h3>
+  <p class="keyhelp">Pour passer une partition de TabPlayer dans Claude à l’appli sur ton téléphone (ou l’inverse) : copie le texte d’un côté, colle-le de l’autre.</p>
+  <textarea id="xtxt" spellcheck="false" autocapitalize="off"></textarea>
+  <div class="row"><button class="btn" id="xCopy">Copier</button><button class="btn" id="xNew">Ajouter comme nouvelle partition</button><button class="btn ghost" id="xClose">Fermer</button></div>
+  <p class="keyhelp" id="xMsg"></p>
+</div></div>
 <section id="library">
   <div class="libhead"><button class="back" id="libBack" aria-label="Retour">‹</button><h2>Toutes les partitions</h2></div>
   <div class="libgrid" id="libGrid"></div>
@@ -172,7 +187,8 @@ textarea{width:100%;min-height:240px;margin-top:10px;font-family:var(--mono);fon
       <button class="tg" id="tgScroll">Défilement : progressif</button>
     </div>
     <button class="newbtn" id="libBtn">Toutes les partitions</button>
-    <p class="keyhelp" style="text-align:center;margin:4px 0 0">Version 6</p>
+    <button class="newbtn" id="xferBtn" style="font-weight:500">Transférer une partition (copier / coller)</button>
+    <p class="keyhelp" style="text-align:center;margin:4px 0 0">Version 7</p>
   </div>
   <div class="info" id="info"></div>
   <div class="ctrls">
@@ -1115,6 +1131,19 @@ function renderLibrary(){
   });
 }
 $('libBtn').onclick = openLibrary;
+$('xferBtn').onclick = () => { $('sheet').classList.remove('open'); padDock(); $('xtxt').value = txt; $('xMsg').textContent = ''; $('xfer').classList.add('open'); };
+$('xClose').onclick = () => $('xfer').classList.remove('open');
+$('xCopy').onclick = async () => {
+  try{ await navigator.clipboard.writeText($('xtxt').value); $('xMsg').textContent = 'Copié. Colle-le dans l’autre TabPlayer.'; }
+  catch(e){ $('xtxt').focus(); $('xtxt').select(); $('xMsg').textContent = 'Texte sélectionné : copie-le avec ton appareil (Ctrl+C ou appui long).'; }
+};
+$('xNew').onclick = () => {
+  const t = $('xtxt').value.trim();
+  if(!/^\s*(\|:\s*)?\d+\s*(\[[^\]]*\])?\s*:/m.test(t)){ $('xMsg').textContent = 'Ce texte ne ressemble pas à une partition TabPlayer.'; return; }
+  const it = {id: newId(), text: t, updated: Date.now()}; library.push(it); saveLocalLib();
+  if(typeof pushRemote === 'function') pushRemote(it);
+  $('xfer').classList.remove('open'); openSong(it.id);
+};
 $('libBack').onclick = closeLibrary;
 
 /* ---------- Import d'une capture : Claude lit la tablature ---------- */
