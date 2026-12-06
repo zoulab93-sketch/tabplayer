@@ -1262,27 +1262,35 @@ $('file').onchange = async e => {
   const btn = $('importBtn'); btn.classList.add('busy');
   if(txt === DEMO) newSong(); // on ne mélange pas une nouvelle chanson avec l'exemple
   let base = txt, ok = 0, fail = 0, lastErr = null;
-  for(let k = 0; k < files.length; k++){
-    const lbl = files.length > 1 ? ` (capture ${k + 1}/${files.length})` : '';
-    const t0 = Date.now(); let curModel = '';
-    const tick = () => { st.innerHTML = '<span class="spin"></span> Gemini lit ta tablature' + lbl + '… ' + Math.round((Date.now() - t0) / 1000) + ' s' + (curModel ? ' · ' + curModel : ''); };
-    tick(); const tickT = setInterval(tick, 1000);
-    try{
-      const res = await smp(PROMPT, {images:[files[k]], modelTier:'complex', cache:false, onModel: m => { curModel = m; tick(); },
-        onText: ({text}) => { if(text && text !== 'Thinking...') st.innerHTML = '<span class="spin"></span> Lecture en cours' + lbl + '…'; }});
-      const obj = extractJSON(res.text);
-      if(!obj.mesures || !obj.mesures.length) throw new Error('aucune mesure');
-      clearInterval(tickT);
-      base = mergeCapture(base, obj); ok++;
-      load(base, true);
-    }catch(err){
-      clearInterval(tickT); fail++; lastErr = err;
-      if(err && (err.code === 'bad_key' || err.code === 'rate_limited')){
-        st.className = 'status err';
-        st.textContent = err.code === 'bad_key' ? 'Gemini refuse la clé : vérifie-la dans les réglages (bouton 1.0x).' : 'Quota gratuit de Gemini atteint : réessaie dans une minute (ou demain si la limite du jour est atteinte).';
-        btn.classList.remove('busy'); return;
+  // plusieurs captures lues en même temps (3 à la fois) pour gagner du temps
+  const t0 = Date.now(), N = files.length; let done = 0, stop = false, models = new Set();
+  const tick = () => { if(stop) return; st.className = 'status'; st.innerHTML = '<span class="spin"></span> Gemini lit ' + (N > 1 ? 'tes ' + N + ' captures (' + done + '/' + N + ' finies)' : 'ta tablature') + '… ' + Math.round((Date.now() - t0) / 1000) + ' s' + (models.size ? ' · ' + [...models].join(', ') : ''); };
+  tick(); const tickT = setInterval(tick, 1000);
+  const results = new Array(N);
+  let next = 0;
+  async function worker(){
+    while(!stop && next < N){
+      const k = next++;
+      try{
+        const res = await smp(PROMPT, {images:[files[k]], onModel: m => { models.add(m); tick(); }});
+        const obj = extractJSON(res.text);
+        if(!obj.mesures || !obj.mesures.length) throw new Error('aucune mesure');
+        results[k] = obj; ok++;
+        // on ajoute au fur et à mesure, dans l'ordre des captures quand c'est possible
+        base = mergeCapture(base, obj); load(base, true);
+      }catch(err){
+        fail++; lastErr = err;
+        if(err && (err.code === 'bad_key' || err.code === 'rate_limited')) stop = err;
       }
+      done++; tick();
     }
+  }
+  await Promise.all(Array.from({length: Math.min(3, N)}, worker));
+  clearInterval(tickT);
+  if(stop && stop.code){
+    st.className = 'status err';
+    st.textContent = stop.code === 'bad_key' ? 'Gemini refuse la clé : vérifie-la dans les réglages (bouton 1.0x).' : 'Quota gratuit de Gemini atteint' + (ok ? ' (' + ok + ' capture(s) déjà ajoutée(s))' : '') + ' : réessaie dans une minute (ou demain si la limite du jour est atteinte).';
+    btn.classList.remove('busy'); return;
   }
   btn.classList.remove('busy');
   if(fail){ st.className = 'status err'; st.textContent = fail === files.length ? 'Je n’ai pas réussi à lire cette capture' + (lastErr && lastErr.code ? ' (' + lastErr.code + (lastErr.model ? ', ' + lastErr.model : '') + ')' : '') + '. Essaie une capture plus nette, avec 2 ou 3 lignes de tablature.' : `${ok} capture(s) ajoutée(s), ${fail} illisible(s).`; }
